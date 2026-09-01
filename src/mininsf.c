@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 #include "mininsf/mininsf.h"
 
 #include <math.h>

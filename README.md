@@ -141,8 +141,11 @@ This project implements only the MiniNSF sine source used by DiffSinger's export
 
 | Component | License |
 |---|---|
-| This repository (code) | MIT (see `LICENSE`) |
-| OpenVPI DiffSinger (reference implementation) | MIT |
+| This repository (code) | MPL-2.0 (see `LICENSE`) |
+| OpenVPI DiffSinger (reference implementation, algorithm only — no code copied) | **Apache-2.0** |
 | Yamagishi lab NSF scripts (original concept, reference only — not vendored) | see upstream repo |
+
+> Correction: OpenVPI DiffSinger was previously listed here as MIT. It is licensed under
+> **Apache License 2.0**. See [NOTICE.md](NOTICE.md).
 
 No binaries or model weights are distributed in this repository.

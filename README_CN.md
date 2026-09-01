@@ -138,8 +138,11 @@ DiffSinger vocoder 通常以 `Generator.fastsinegen(f0)` 的 Torch CUDA 实现�
 
 | 组件 | 许可 |
 |---|---|
-| 本仓库（代码） | MIT（见 `LICENSE`） |
-| OpenVPI DiffSinger（参考实现） | MIT |
+| 本仓库（代码） | MPL-2.0（见 `LICENSE`） |
+| OpenVPI DiffSinger（参考实现，仅参考算法，未复制代码） | **Apache-2.0** |
 | 山岸实验室 NSF 脚本（原始概念，仅作参考，未 vendor） | 见上游仓库 |
+
+> 更正：OpenVPI DiffSinger 此前在此被误标为 MIT，实际许可为 **Apache License 2.0**。详见
+> [NOTICE.md](NOTICE.md)。
 
 本仓库不分发任何二进制或模型权重。

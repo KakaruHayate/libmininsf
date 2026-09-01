@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 #ifndef MININSF_MININSF_H_
 #define MININSF_MININSF_H_
 
