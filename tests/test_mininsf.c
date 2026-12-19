@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "mininsf/mininsf.h"
 
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 
@@ -103,11 +104,15 @@ int main(void) {
             return 1;
         }
         /* The original intermediate overflows to infinity, so the outputs are
-           NaN; early scaling would instead have kept the phase finite. */
+           NaN; early scaling would instead have kept the phase finite. This
+           manifestation assumes float-width evaluation (SSE/AVX, the tested
+           targets); x87 excess precision can leave the fast result finite. */
+#if FLT_EVAL_METHOD == 0
         if (!isnan(huge_exact[63]) || !isnan(huge_fast[63])) {
             fprintf(stderr, "float-limit overflow no longer matches reference arithmetic\n");
             return 1;
         }
+#endif
     }
 
     return 0;

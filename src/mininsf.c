@@ -100,10 +100,12 @@ static int mininsf_fastsinegen_impl_f32(
                 int32_t k;
 
                 if (prescale_ds0) {
-                    /* Division by an exact power of two is exact when nothing
+                    /* On builds that evaluate float expressions at float width
+                       (FLT_EVAL_METHOD == 0, as on the tested SSE/AVX targets),
+                       division by an exact power of two is exact when nothing
                        underflows, so scaling the coefficient once per frame is
                        bit-identical to the per-sample divide. The range guard
-                       keeps that equivalence also at the float limits: values
+                       keeps that equivalence at the float limits too: values
                        that would underflow after scaling, or whose original
                        intermediate product would overflow, use the original
                        multiply-before-divide order. */
