@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "mininsf/mininsf.h"
 
+#include <float.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
+
+#if defined(_OPENMP)
+#include <omp.h>
+#endif
 
 #ifndef MININSF_PI_F
 #define MININSF_PI_F 3.14159265358979323846f
@@ -64,39 +69,79 @@ static int mininsf_fastsinegen_impl_f32(
         return MININSF_ERROR_INVALID_ARGUMENT;
     }
 
-    for (b = 0; b < batch; ++b) {
-        const float *f0_b = f0 + b * n_frames;
-        float *out_b = output + b * n_frames * (int64_t)config->upsample;
-        float phase_sum = 0.0f;
-        int64_t t;
+    {
+        const float upsample_f = (float)config->upsample;
+        const float inv_upsample = 1.0f / upsample_f;
+        const int power_of_two_upsample =
+            (config->upsample & (config->upsample - 1)) == 0;
+        const float min_scaled_ds0 = FLT_MIN * upsample_f;
+        const float max_scaled_ds0 =
+            (FLT_MAX * 0.5f) / (upsample_f * upsample_f);
 
-        for (t = 0; t < n_frames; ++t) {
-            const float s0 = f0_b[t] / config->source_sample_rate;
-            const float next_s0 = (t + 1 < n_frames)
-                ? f0_b[t + 1] / config->source_sample_rate
-                : s0;
-            const float ds0 = (t + 1 < n_frames) ? (next_s0 - s0) : 0.0f;
-            const float offset = fmodf(phase_sum, 1.0f);
-            int32_t k;
+        for (b = 0; b < batch; ++b) {
+            const float *f0_b = f0 + b * n_frames;
+            float *out_b = output + b * n_frames * (int64_t)config->upsample;
+            float phase_sum = 0.0f;
+            int64_t t;
 
-            for (k = 0; k < config->upsample; ++k) {
-                const float n = (float)(k + 1);
-                const float rad =
-                    s0 * n +
-                    0.5f * ds0 * n * (n - 1.0f) / (float)config->upsample +
-                    offset;
-                out_b[t * (int64_t)config->upsample + k] = fast_sin
-                    ? mininsf_sin_2pi_approx(rad)
-                    : sinf((2.0f * MININSF_PI_F) * rad);
-            }
+            for (t = 0; t < n_frames; ++t) {
+                const float s0 = f0_b[t] / config->source_sample_rate;
+                const float next_s0 = (t + 1 < n_frames)
+                    ? f0_b[t + 1] / config->source_sample_rate
+                    : s0;
+                const float ds0 = (t + 1 < n_frames) ? (next_s0 - s0) : 0.0f;
+                const float offset = fmodf(phase_sum, 1.0f);
+                const float half_ds0 = 0.5f * ds0;
+                const float abs_half_ds0 = fabsf(half_ds0);
+                const int prescale_ds0 = power_of_two_upsample &&
+                    (half_ds0 == 0.0f ||
+                     (abs_half_ds0 >= min_scaled_ds0 &&
+                      abs_half_ds0 <= max_scaled_ds0));
+                int32_t k;
 
-            {
-                const float n = (float)config->upsample;
-                const float rad_last =
-                    s0 * n +
-                    0.5f * ds0 * n * (n - 1.0f) / (float)config->upsample;
-                const float rad2 = fmodf(rad_last + 0.5f, 1.0f) - 0.5f;
-                phase_sum += rad2;
+                if (prescale_ds0) {
+                    /* On builds that evaluate float expressions at float width
+                       (FLT_EVAL_METHOD == 0, as on the tested SSE/AVX targets),
+                       division by an exact power of two is exact when nothing
+                       underflows, so scaling the coefficient once per frame is
+                       bit-identical to the per-sample divide. The range guard
+                       keeps that equivalence at the float limits too: values
+                       that would underflow after scaling, or whose original
+                       intermediate product would overflow, use the original
+                       multiply-before-divide order. */
+                    const float scaled_ds0 = half_ds0 * inv_upsample;
+                    for (k = 0; k < config->upsample; ++k) {
+                        const float n = (float)(k + 1);
+                        const float rad =
+                            s0 * n +
+                            scaled_ds0 * n * (n - 1.0f) +
+                            offset;
+                        out_b[t * (int64_t)config->upsample + k] = fast_sin
+                            ? mininsf_sin_2pi_approx(rad)
+                            : sinf((2.0f * MININSF_PI_F) * rad);
+                    }
+                } else {
+                    for (k = 0; k < config->upsample; ++k) {
+                        const float n = (float)(k + 1);
+                        const float rad =
+                            s0 * n +
+                            half_ds0 * n * (n - 1.0f) / upsample_f +
+                            offset;
+                        out_b[t * (int64_t)config->upsample + k] = fast_sin
+                            ? mininsf_sin_2pi_approx(rad)
+                            : sinf((2.0f * MININSF_PI_F) * rad);
+                    }
+                }
+
+                {
+                    const float n = upsample_f;
+                    const float rad_last = prescale_ds0
+                        ? s0 * n +
+                            (half_ds0 * inv_upsample) * n * (n - 1.0f)
+                        : s0 * n + half_ds0 * n * (n - 1.0f) / upsample_f;
+                    const float rad2 = fmodf(rad_last + 0.5f, 1.0f) - 0.5f;
+                    phase_sum += rad2;
+                }
             }
         }
     }
@@ -105,6 +150,21 @@ static int mininsf_fastsinegen_impl_f32(
 }
 
 #if defined(_OPENMP)
+/* One thread per ~144 frames (9216 samples at the default upsample). More
+   threads than that only add fork/join latency for short segments. */
+static int mininsf_omp_threads(int64_t total_frames) {
+    const int64_t frames_per_thread = 144;
+    int64_t wanted = (total_frames + frames_per_thread - 1) / frames_per_thread;
+    const int max_threads = omp_get_max_threads();
+    if (wanted < 1) {
+        wanted = 1;
+    }
+    if (wanted > (int64_t)max_threads) {
+        wanted = (int64_t)max_threads;
+    }
+    return (int)wanted;
+}
+
 static int mininsf_fastsinegen_fast_two_pass_f32(
     const float *f0,
     int64_t batch,
@@ -157,7 +217,7 @@ static int mininsf_fastsinegen_fast_two_pass_f32(
     int64_t bt;
 
 #if defined(_OPENMP)
-#pragma omp parallel for schedule(static) if(total_frames >= 256)
+#pragma omp parallel for schedule(static) num_threads(mininsf_omp_threads(total_frames)) if(total_frames >= 256)
 #endif
     for (bt = 0; bt < total_frames; ++bt) {
         const int64_t b_idx = bt / n_frames;
