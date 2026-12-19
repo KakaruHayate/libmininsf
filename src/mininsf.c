@@ -68,39 +68,65 @@ static int mininsf_fastsinegen_impl_f32(
         return MININSF_ERROR_INVALID_ARGUMENT;
     }
 
-    for (b = 0; b < batch; ++b) {
-        const float *f0_b = f0 + b * n_frames;
-        float *out_b = output + b * n_frames * (int64_t)config->upsample;
-        float phase_sum = 0.0f;
-        int64_t t;
+    {
+        const float upsample_f = (float)config->upsample;
+        const float inv_upsample = 1.0f / upsample_f;
+        const int power_of_two_upsample =
+            (config->upsample & (config->upsample - 1)) == 0;
 
-        for (t = 0; t < n_frames; ++t) {
-            const float s0 = f0_b[t] / config->source_sample_rate;
-            const float next_s0 = (t + 1 < n_frames)
-                ? f0_b[t + 1] / config->source_sample_rate
-                : s0;
-            const float ds0 = (t + 1 < n_frames) ? (next_s0 - s0) : 0.0f;
-            const float offset = fmodf(phase_sum, 1.0f);
-            int32_t k;
+        for (b = 0; b < batch; ++b) {
+            const float *f0_b = f0 + b * n_frames;
+            float *out_b = output + b * n_frames * (int64_t)config->upsample;
+            float phase_sum = 0.0f;
+            int64_t t;
 
-            for (k = 0; k < config->upsample; ++k) {
-                const float n = (float)(k + 1);
-                const float rad =
-                    s0 * n +
-                    0.5f * ds0 * n * (n - 1.0f) / (float)config->upsample +
-                    offset;
-                out_b[t * (int64_t)config->upsample + k] = fast_sin
-                    ? mininsf_sin_2pi_approx(rad)
-                    : sinf((2.0f * MININSF_PI_F) * rad);
-            }
+            for (t = 0; t < n_frames; ++t) {
+                const float s0 = f0_b[t] / config->source_sample_rate;
+                const float next_s0 = (t + 1 < n_frames)
+                    ? f0_b[t + 1] / config->source_sample_rate
+                    : s0;
+                const float ds0 = (t + 1 < n_frames) ? (next_s0 - s0) : 0.0f;
+                const float offset = fmodf(phase_sum, 1.0f);
+                const float half_ds0 = 0.5f * ds0;
+                int32_t k;
 
-            {
-                const float n = (float)config->upsample;
-                const float rad_last =
-                    s0 * n +
-                    0.5f * ds0 * n * (n - 1.0f) / (float)config->upsample;
-                const float rad2 = fmodf(rad_last + 0.5f, 1.0f) - 0.5f;
-                phase_sum += rad2;
+                if (power_of_two_upsample) {
+                    /* Division by an exact power of two is exact, so scaling
+                       the coefficient once per frame is bit-identical to the
+                       per-sample divide and removes it from the inner loop. */
+                    const float scaled_ds0 = half_ds0 * inv_upsample;
+                    for (k = 0; k < config->upsample; ++k) {
+                        const float n = (float)(k + 1);
+                        const float rad =
+                            s0 * n +
+                            scaled_ds0 * n * (n - 1.0f) +
+                            offset;
+                        out_b[t * (int64_t)config->upsample + k] = fast_sin
+                            ? mininsf_sin_2pi_approx(rad)
+                            : sinf((2.0f * MININSF_PI_F) * rad);
+                    }
+                } else {
+                    for (k = 0; k < config->upsample; ++k) {
+                        const float n = (float)(k + 1);
+                        const float rad =
+                            s0 * n +
+                            half_ds0 * n * (n - 1.0f) / upsample_f +
+                            offset;
+                        out_b[t * (int64_t)config->upsample + k] = fast_sin
+                            ? mininsf_sin_2pi_approx(rad)
+                            : sinf((2.0f * MININSF_PI_F) * rad);
+                    }
+                }
+
+                {
+                    const float n = upsample_f;
+                    const float rad_last = power_of_two_upsample
+                        ? s0 * n +
+                            (half_ds0 * inv_upsample) * n * (n - 1.0f)
+                        : s0 * n + half_ds0 * n * (n - 1.0f) / upsample_f;
+                    const float rad2 = fmodf(rad_last + 0.5f, 1.0f) - 0.5f;
+                    phase_sum += rad2;
+                }
             }
         }
     }
