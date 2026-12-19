@@ -5,6 +5,10 @@
 #include <stddef.h>
 #include <stdlib.h>
 
+#if defined(_OPENMP)
+#include <omp.h>
+#endif
+
 #ifndef MININSF_PI_F
 #define MININSF_PI_F 3.14159265358979323846f
 #endif
@@ -105,6 +109,21 @@ static int mininsf_fastsinegen_impl_f32(
 }
 
 #if defined(_OPENMP)
+/* One thread per ~144 frames (9216 samples at the default upsample). More
+   threads than that only add fork/join latency for short segments. */
+static int mininsf_omp_threads(int64_t total_frames) {
+    const int64_t frames_per_thread = 144;
+    int64_t wanted = (total_frames + frames_per_thread - 1) / frames_per_thread;
+    const int max_threads = omp_get_max_threads();
+    if (wanted < 1) {
+        wanted = 1;
+    }
+    if (wanted > (int64_t)max_threads) {
+        wanted = (int64_t)max_threads;
+    }
+    return (int)wanted;
+}
+
 static int mininsf_fastsinegen_fast_two_pass_f32(
     const float *f0,
     int64_t batch,
@@ -157,7 +176,7 @@ static int mininsf_fastsinegen_fast_two_pass_f32(
     int64_t bt;
 
 #if defined(_OPENMP)
-#pragma omp parallel for schedule(static) if(total_frames >= 256)
+#pragma omp parallel for schedule(static) num_threads(mininsf_omp_threads(total_frames)) if(total_frames >= 256)
 #endif
     for (bt = 0; bt < total_frames; ++bt) {
         const int64_t b_idx = bt / n_frames;
