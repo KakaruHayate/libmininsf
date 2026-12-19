@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "mininsf/mininsf.h"
 
+#include <float.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -73,6 +74,9 @@ static int mininsf_fastsinegen_impl_f32(
         const float inv_upsample = 1.0f / upsample_f;
         const int power_of_two_upsample =
             (config->upsample & (config->upsample - 1)) == 0;
+        const float min_scaled_ds0 = FLT_MIN * upsample_f;
+        const float max_scaled_ds0 =
+            (FLT_MAX * 0.5f) / (upsample_f * upsample_f);
 
         for (b = 0; b < batch; ++b) {
             const float *f0_b = f0 + b * n_frames;
@@ -88,12 +92,21 @@ static int mininsf_fastsinegen_impl_f32(
                 const float ds0 = (t + 1 < n_frames) ? (next_s0 - s0) : 0.0f;
                 const float offset = fmodf(phase_sum, 1.0f);
                 const float half_ds0 = 0.5f * ds0;
+                const float abs_half_ds0 = fabsf(half_ds0);
+                const int prescale_ds0 = power_of_two_upsample &&
+                    (half_ds0 == 0.0f ||
+                     (abs_half_ds0 >= min_scaled_ds0 &&
+                      abs_half_ds0 <= max_scaled_ds0));
                 int32_t k;
 
-                if (power_of_two_upsample) {
-                    /* Division by an exact power of two is exact, so scaling
-                       the coefficient once per frame is bit-identical to the
-                       per-sample divide and removes it from the inner loop. */
+                if (prescale_ds0) {
+                    /* Division by an exact power of two is exact when nothing
+                       underflows, so scaling the coefficient once per frame is
+                       bit-identical to the per-sample divide. The range guard
+                       keeps that equivalence also at the float limits: values
+                       that would underflow after scaling, or whose original
+                       intermediate product would overflow, use the original
+                       multiply-before-divide order. */
                     const float scaled_ds0 = half_ds0 * inv_upsample;
                     for (k = 0; k < config->upsample; ++k) {
                         const float n = (float)(k + 1);
@@ -120,7 +133,7 @@ static int mininsf_fastsinegen_impl_f32(
 
                 {
                     const float n = upsample_f;
-                    const float rad_last = power_of_two_upsample
+                    const float rad_last = prescale_ds0
                         ? s0 * n +
                             (half_ds0 * inv_upsample) * n * (n - 1.0f)
                         : s0 * n + half_ds0 * n * (n - 1.0f) / upsample_f;
